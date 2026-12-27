@@ -8,7 +8,6 @@ export function isAuthenticationError(obj: any): obj is AuthenticationError {
 
 export type AuthenticatedUser = null | {
   email: string
-  _test: boolean
   accessToken: string
   refreshToken?: string
   expiresAt?: number

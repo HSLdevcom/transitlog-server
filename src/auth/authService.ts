@@ -7,7 +7,6 @@ import {
   CLIENT_SECRET,
   LOGIN_PROVIDER_URI,
   REDIRECT_URI,
-  TESTING_LOGIN_PROVIDER_URI,
 } from '../constants'
 
 const authHash = Buffer.from(`${API_CLIENT_ID}:${API_CLIENT_SECRET}`).toString('base64')
@@ -41,7 +40,6 @@ const checkAccessMiddleware = async (
     accessToken = '',
     refreshToken = '',
     expiresAt = 0,
-    _test = false,
   } = req.session || {}*/
 
   next()
@@ -63,12 +61,8 @@ const requestAccessToken = async (
   return (await response.json()) as IAccessToken
 }
 
-const requestUserInfo = async (
-  accessToken: string,
-  isTest = false
-): Promise<IUserInfo | null> => {
-  const useProviderUrl = isTest ? TESTING_LOGIN_PROVIDER_URI : LOGIN_PROVIDER_URI
-  const url = `${useProviderUrl}/openid/userinfo`
+const requestUserInfo = async (accessToken: string): Promise<IUserInfo | null> => {
+  const url = `${LOGIN_PROVIDER_URI}/openid/userinfo`
 
   try {
     const response = await nodeFetch(url, {
@@ -77,7 +71,17 @@ const requestUserInfo = async (
       },
     })
 
+    if (!response.ok) {
+      console.log(`User info request failed with status ${response.status}.`)
+      return null
+    }
+
     const responseJson = await response.json()
+
+    if (!responseJson.sub || !responseJson.email) {
+      console.log('User info response has no user ID or email.')
+      return null
+    }
 
     return {
       userId: responseJson.sub,
@@ -93,12 +97,8 @@ const requestUserInfo = async (
   return null
 }
 
-const introspectToken = async (
-  accessToken: string,
-  isTest = false
-): Promise<IUserInfo | null> => {
-  const useProviderUrl = isTest ? TESTING_LOGIN_PROVIDER_URI : LOGIN_PROVIDER_URI
-  const url = `${useProviderUrl}/openid/introspect`
+const introspectToken = async (accessToken: string): Promise<IUserInfo | null> => {
+  const url = `${LOGIN_PROVIDER_URI}/openid/introspect`
 
   try {
     const response = await nodeFetch(url, {

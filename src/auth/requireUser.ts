@@ -13,7 +13,19 @@ import { createValidVehicleId } from '../utils/createUniqueVehicleId'
 
 export function getUserFromReq(req): AuthenticatedUser {
   const { email = '', groups = [], accessToken = '', _test = false } = req.session || {}
-  return !accessToken ? null : { email, groups, accessToken, _test }
+
+  // Every verified login has an email. Sessions of the removed test login, and dev sessions
+  // where the dev login is not allowed, are not valid even if they are still in Redis.
+  if (
+    !accessToken ||
+    !email ||
+    _test ||
+    (accessToken === 'dev' && ALLOW_DEV_LOGIN !== 'true')
+  ) {
+    return null
+  }
+
+  return { email, groups, accessToken }
 }
 
 export function requireUser(user: AuthenticatedUser, group?: string | string[]) {

@@ -8,11 +8,11 @@ import {
 import { ALLOW_DEV_LOGIN, REDIRECT_URI } from '../constants'
 import { get } from 'lodash'
 import { assignUserToGroups } from './groupAssignments'
+import { getUserFromReq } from './requireUser'
 import { addSeconds } from 'date-fns'
 
 interface IAuthRequest {
   code: string
-  isTest?: boolean
   redirect_uri?: string
 }
 
@@ -25,9 +25,9 @@ interface IAuthResponse {
 
 const authorize = async (req: express.Request, res: express.Response) => {
   const authRequest = req.body as IAuthRequest
-  const { code, isTest = false, redirect_uri = REDIRECT_URI } = authRequest
+  const { code, redirect_uri = REDIRECT_URI } = authRequest
 
-  if (!code) {
+  if (!code || typeof code !== 'string') {
     console.log('No authorization code')
     res.sendStatus(401)
     return
@@ -37,57 +37,39 @@ const authorize = async (req: express.Request, res: express.Response) => {
     return devLogin(req, res)
   }
 
-  let accessToken = ''
-  let expiresAt = new Date().getTime() / 1000
-  let tokenResponse: IAccessToken | string = ''
+  const tokenResponse: IAccessToken = await requestAccessToken(code, redirect_uri)
+  const accessToken = get(tokenResponse, 'access_token', '')
+  const verifiedUser = accessToken ? await requestUserInfo(accessToken) : null
 
-  // When testing, we get the access token directly.
-  if (isTest) {
-    accessToken = code
-    tokenResponse = 'test'
-  } else {
-    tokenResponse = await requestAccessToken(code, redirect_uri)
-    accessToken = tokenResponse.access_token
-  }
-
-  let userEmail = ''
-
-  if (req.session && accessToken) {
-    const expiresIn = get(tokenResponse, 'expires_in', 0)
-    const refreshToken = get(tokenResponse, 'refresh_token') as string | undefined
-
-    expiresAt = addSeconds(expiresAt, expiresIn).getTime() / 1000
-
-    req.session.accessToken = accessToken
-    req.session.expiresAt = expiresAt
-    req.session.refreshToken = refreshToken
-    let userInfo = await requestUserInfo(accessToken, isTest)
-
-    if (userInfo) {
-      userEmail = get(userInfo, 'email', isTest ? 'testing@hsl.fi' : '')
-      userInfo = await assignUserToGroups(userInfo)
-
-      req.session.email = userEmail
-      req.session._test = isTest
-      req.session.groups = get(userInfo, 'groups')
-      req.session.userId = get(userInfo, 'userId')
-    }
-  }
-
-  if (userEmail) {
-    const response: IAuthResponse = {
-      isOk: true,
-      expiresAt,
-      email: userEmail,
-    }
-    res.status(200).json(response)
-  } else {
-    console.log('No access token: ', tokenResponse)
+  // Do not save anything to the session before the user has been verified
+  if (!req.session || !verifiedUser) {
+    console.log('Login failed: no verified user for the authorization code.')
     const response: IAuthResponse = {
       isOk: false,
     }
     res.status(401).send(response)
+    return
   }
+
+  const userInfo = await assignUserToGroups(verifiedUser)
+  const expiresIn = get(tokenResponse, 'expires_in', 0)
+  const expiresAt = addSeconds(new Date().getTime() / 1000, expiresIn).getTime() / 1000
+
+  req.session.accessToken = accessToken
+  req.session.expiresAt = expiresAt
+  req.session.refreshToken = get(tokenResponse, 'refresh_token')
+  req.session.email = userInfo.email
+  req.session.groups = userInfo.groups
+  req.session.userId = userInfo.userId
+  // Left in sessions of the removed test login
+  delete req.session._test
+
+  const response: IAuthResponse = {
+    isOk: true,
+    expiresAt,
+    email: userInfo.email,
+  }
+  res.status(200).json(response)
 }
 
 const devLogin = (req: express.Request, res: express.Response) => {
@@ -118,10 +100,12 @@ const devLogin = (req: express.Request, res: express.Response) => {
 }
 
 const checkExistingSession = async (req: express.Request, res: express.Response) => {
-  if (req.session && req.session.accessToken) {
+  const user = getUserFromReq(req)
+
+  if (user) {
     const response: IAuthResponse = {
       isOk: true,
-      email: req.session.email,
+      email: user.email,
     }
     res.status(200).json(response)
     return
